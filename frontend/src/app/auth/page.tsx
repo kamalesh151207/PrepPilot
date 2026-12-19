@@ -6,7 +6,8 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
+  getRedirectResult,
+  signInWithRedirect,
   updateProfile,
 } from "firebase/auth";
 import {
@@ -44,7 +45,7 @@ function mapFirebaseError(err: unknown, provider: "email" | "google" = "email"):
       return "Google sign-in popup was closed before completing.";
     }
     if (code.includes("popup-blocked")) {
-      return "Popup was blocked by your browser. Allow popups for localhost and try again.";
+      return "Google sign-in was blocked. Please open PrepPilot in a regular browser tab and try again.";
     }
     if (code.includes("account-exists-with-different-credential")) {
       return "An account already exists with this email using a different sign-in method.";
@@ -94,6 +95,18 @@ function AuthPageInner() {
   }, [profile, router]);
 
   useEffect(() => {
+    const auth = getFirebaseAuth();
+    if (!auth) return;
+    let active = true;
+    getRedirectResult(auth).catch((err) => {
+      if (active) setError(mapFirebaseError(err, "google"));
+    }).finally(() => {
+      if (active) setSubmitting(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (authError && !error) {
       setError(authError);
     }
@@ -119,8 +132,7 @@ function AuthPageInner() {
     }
     setSubmitting(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-      await handlePostAuth();
+      await signInWithRedirect(auth, googleProvider);
     } catch (err) {
       setError(mapFirebaseError(err, "google"));
     } finally {
