@@ -28,13 +28,19 @@ limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    init_firebase()
-    db = SessionLocal()
     try:
-        seed_question_bank(db)
-    finally:
-        db.close()
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_question_bank(db)
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.error("Startup database initialization failed: %s", exc)
+    try:
+        init_firebase()
+    except Exception as exc:
+        logger.error("Startup Firebase initialization failed: %s", exc)
     logger.info("PrepPilot API started in %s mode", settings.ENVIRONMENT)
     yield
 

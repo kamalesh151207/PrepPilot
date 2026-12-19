@@ -1,10 +1,13 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ROOT_DIR = _BACKEND_DIR.parent
+_IS_VERCEL = bool(os.getenv("VERCEL"))
 
 
 class Settings(BaseSettings):
@@ -22,7 +25,23 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # Database
-    DATABASE_URL: str = "sqlite:///./preppilot_dev.db"
+    DATABASE_URL: str = (
+        "sqlite:////tmp/preppilot_dev.db"
+        if _IS_VERCEL
+        else "sqlite:///./preppilot_dev.db"
+    )
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v: str) -> str:
+        if not isinstance(v, str):
+            return v
+        url = v.strip()
+        if url.startswith("postgres://"):
+            return "postgresql+psycopg://" + url[len("postgres://") :]
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url[len("postgresql://") :]
+        return url
 
     # AI Provider (Google Gemini)
     GEMINI_API_KEY: str = ""
@@ -48,7 +67,7 @@ class Settings(BaseSettings):
 
     # Uploads
     MAX_RESUME_SIZE_BYTES: int = 5 * 1024 * 1024  # 5MB
-    LOCAL_UPLOAD_DIR: str = "uploads"
+    LOCAL_UPLOAD_DIR: str = "/tmp/uploads" if _IS_VERCEL else "uploads"
 
     @property
     def cors_origins_list(self) -> List[str]:

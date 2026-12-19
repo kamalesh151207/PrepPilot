@@ -1,5 +1,7 @@
+import os
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
@@ -11,7 +13,10 @@ if settings.DATABASE_URL.startswith("sqlite"):
 
 engine_kwargs = {"connect_args": connect_args, "pool_pre_ping": True}
 if not settings.DATABASE_URL.startswith("sqlite"):
-    engine_kwargs.update({"pool_size": 5, "max_overflow": 10, "pool_recycle": 300})
+    if os.getenv("VERCEL"):
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs.update({"pool_size": 5, "max_overflow": 10, "pool_recycle": 300})
 
 engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
 
