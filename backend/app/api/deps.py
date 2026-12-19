@@ -1,0 +1,95 @@
+import hashlib
+import logging
+from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.security import verify_firebase_token
+from app.models.deleted_account import DeletedAccount
+from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+
+def get_current_user(
+    authorization: str = Header(None),
+    db: Session = Depends(get_db),
+) -> User:
+    """Authenticate request via Firebase ID token and return or provision User."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid Authorization header.",
+        )
+
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Empty authentication token.",
+        )
+
+    claims = verify_firebase_token(token)
+    firebase_uid = claims.get("uid") or claims.get("sub")
+    if not firebase_uid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token missing user identifier.",
+        )
+
+    uid_hash = hashlib.sha256(firebase_uid.encode("utf-8")).hexdigest()[:12]
+
+    is_deleted = (
+        db.query(DeletedAccount)
+        .filter(DeletedAccount.firebase_uid == firebase_uid)
+        .first()
+    )
+    if is_deleted is not None:
+        logger.info("auth_check uid_hash=%s is_deleted=true", uid_hash)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This account has been deleted.",
+        )
+
+    user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+    if user is None:
+        logger.info("auth_check uid_hash=%s is_deleted=false user_exists=false action=create", uid_hash)
+        settings = get_settings()
+        email = (claims.get("email") or f"{firebase_uid}@users.preppilot.local").lower()
+        name = claims.get("name") or email.split("@")[0]
+        photo_url = claims.get("picture")
+        role = "admin" if email in settings.admin_emails_list else "student"
+
+        user = User(
+            firebase_uid=firebase_uid,
+            email=email,
+            name=name,
+            photo_url=photo_url,
+            user_role=role,
+        )
+        db.add(user)
+        try:
+            db.commit()
+            db.refresh(user)
+        except IntegrityError:
+            db.rollback()
+            user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+            if user is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Account with this email already exists under another sign-in provider.",
+                )
+
+    return user
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Enforce admin role for Placement Cell endpoints."""
+    if current_user.user_role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Placement Cell admin privileges required.",
+        )
+    return current_user
