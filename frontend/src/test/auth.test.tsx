@@ -20,8 +20,18 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+const mockAuthObj: {
+  app: string;
+  currentUser: { uid: string } | null;
+  authStateReady: () => Promise<void>;
+} = {
+  app: "mock-auth",
+  currentUser: null,
+  authStateReady: () => Promise.resolve(),
+};
+
 vi.mock("@/lib/firebase", () => ({
-  getFirebaseAuth: () => ({ app: "mock-auth" }),
+  getFirebaseAuth: () => mockAuthObj,
   googleProvider: { providerId: "google.com" },
 }));
 
@@ -51,6 +61,8 @@ describe("AuthPage Google & Credentials Flow", () => {
     vi.clearAllMocks();
     mockProfile = null;
     mockAuthError = null;
+    mockAuthObj.currentUser = null;
+    sessionStorage.clear();
     getRedirectResultMock.mockResolvedValue(null);
   });
 
@@ -112,5 +124,32 @@ describe("AuthPage Google & Credentials Flow", () => {
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
     expect(screen.getByLabelText("Full Name")).toHaveAttribute("autocomplete", "name");
     expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "new-password");
+  });
+
+  it("does not report redirect_result_null when auth.currentUser is already restored", async () => {
+    sessionStorage.setItem("preppilot_google_redirect_pending", "1");
+    mockAuthObj.currentUser = { uid: "restored-uid" };
+    getRedirectResultMock.mockResolvedValue(null);
+    refreshProfileMock.mockResolvedValue({ id: "u1", onboarding_completed: true });
+
+    render(<AuthPage />);
+
+    await waitFor(() => {
+      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "restored-uid" });
+      expect(replaceMock).toHaveBeenCalledWith("/dashboard");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows an error when redirect returns null with no authenticated user", async () => {
+    sessionStorage.setItem("preppilot_google_redirect_pending", "1");
+    mockAuthObj.currentUser = null;
+    getRedirectResultMock.mockResolvedValue(null);
+
+    render(<AuthPage />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/did not complete after returning from google/i);
+    expect(sessionStorage.getItem("preppilot_google_redirect_pending")).toBeNull();
   });
 });

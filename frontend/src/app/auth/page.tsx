@@ -94,6 +94,7 @@ function AuthPageInner() {
       : null
   );
   const hasRedirectedRef = useRef(false);
+  const redirectCheckedRef = useRef(false);
 
   const redirectToDestination = useCallback(
     (user: { onboarding_completed: boolean }) => {
@@ -136,7 +137,8 @@ function AuthPageInner() {
 
   useEffect(() => {
     const auth = getFirebaseAuth();
-    if (!auth) return;
+    if (!auth || redirectCheckedRef.current) return;
+    redirectCheckedRef.current = true;
     let active = true;
     const redirectStart = startAuthTimer();
     const redirectPending =
@@ -145,19 +147,23 @@ function AuthPageInner() {
 
     getRedirectResult(auth)
       .then(async (result) => {
+        if (typeof auth.authStateReady === "function") {
+          await auth.authStateReady();
+        }
         if (typeof window !== "undefined") {
           sessionStorage.removeItem("preppilot_google_redirect_pending");
         }
-        if (active && result?.user) {
+        const resolvedUser = result?.user ?? auth.currentUser ?? null;
+        if (active && resolvedUser) {
           setSubmitting(true);
           logAuthDiagnostic({
             stage: "firebase_google_auth_completed",
             status: "success",
             durationMs: elapsedMs(redirectStart),
-            meta: { flow: "redirect" },
+            meta: { flow: result?.user ? "redirect" : "restored_session" },
           });
-          await handlePostAuth(result.user);
-        } else if (active && redirectPending && !auth.currentUser) {
+          await handlePostAuth(resolvedUser);
+        } else if (active && redirectPending) {
           logAuthDiagnostic({
             stage: "firebase_google_auth_completed",
             status: "error",
@@ -166,7 +172,7 @@ function AuthPageInner() {
             meta: { flow: "redirect" },
           });
           setError(
-            "Google sign-in redirect did not return a session (popups or third-party cookies may be blocked by your browser). Please allow popups for this site and try Continue with Google again."
+            "Google sign-in did not complete after returning from Google. Please try Continue with Google again."
           );
         }
       })

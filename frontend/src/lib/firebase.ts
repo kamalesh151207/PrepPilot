@@ -1,9 +1,12 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
 import {
   browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
-  setPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
   type Auth,
 } from "firebase/auth";
 
@@ -36,8 +39,18 @@ export function getFirebaseAuth(): Auth | null {
     app = getApps().length ? getApp() : initializeApp(firebaseConfig);
   }
   if (!auth) {
-    auth = getAuth(app);
-    setPersistence(auth, browserLocalPersistence).catch(() => {});
+    try {
+      auth = initializeAuth(app, {
+        persistence: [
+          indexedDBLocalPersistence,
+          browserLocalPersistence,
+          browserSessionPersistence,
+        ],
+        popupRedirectResolver: browserPopupRedirectResolver,
+      });
+    } catch {
+      auth = getAuth(app);
+    }
   }
   return auth;
 }
