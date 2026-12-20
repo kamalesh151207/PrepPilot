@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
-const firebaseAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim();
+const firebaseProjectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
+const firebaseHostingHost =
+  firebaseProjectId && !firebaseProjectId.startsWith("your-")
+    ? `${firebaseProjectId}.firebaseapp.com`
+    : process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim();
 
 const nextConfig: NextConfig = {
   images: {
@@ -16,17 +20,13 @@ const nextConfig: NextConfig = {
     ],
   },
   async rewrites() {
-    if (!firebaseAuthDomain || firebaseAuthDomain.startsWith("your-")) {
+    if (!firebaseHostingHost || firebaseHostingHost.startsWith("your-")) {
       return [];
     }
     return [
       {
         source: "/__/auth/:path*",
-        destination: `https://${firebaseAuthDomain}/__/auth/:path*`,
-      },
-      {
-        source: "/__/firebase/init.json",
-        destination: `https://${firebaseAuthDomain}/__/firebase/init.json`,
+        destination: `https://${firebaseHostingHost}/__/auth/:path*`,
       },
     ];
   },
