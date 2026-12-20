@@ -350,3 +350,39 @@ def test_api_v1_health_and_firebase_project_id_fallback(client, monkeypatch):
 
     s = Settings(_env_file=None)
     assert s.FIREBASE_PROJECT_ID == "fallback-project-id"
+
+
+def test_google_login_reuses_existing_user_profile_without_duplicates(client):
+    headers = {"Authorization": "Bearer valid-token"}
+    claims = _mock_claims("shared-uid", "student@college.edu", "Aarav")
+
+    with patch("app.api.deps.verify_firebase_token", return_value=claims):
+        first = client.post("/api/v1/auth/verify", headers=headers)
+        assert first.status_code == 200
+        user_id = first.json()["id"]
+
+        onboard = client.post(
+            "/api/v1/onboarding",
+            headers=headers,
+            json={
+                "name": "Aarav Sharma",
+                "college": "NIT Trichy",
+                "degree": "B.Tech CSE",
+                "year": "3rd Year",
+                "target_role": "Backend Developer",
+                "weekly_hours": 10,
+                "skills": [{"skill": "Python", "category": "Programming"}],
+            },
+        )
+        assert onboard.status_code == 200
+        assert onboard.json()["onboarding_completed"] is True
+
+        # Subsequent Google sign-in with the same Firebase UID reuses the existing profile
+        second = client.post("/api/v1/auth/verify", headers=headers)
+        assert second.status_code == 200
+        body = second.json()
+        assert body["id"] == user_id
+        assert body["firebase_uid"] == "shared-uid"
+        assert body["onboarding_completed"] is True
+        assert body["target_role"] == "Backend Developer"
+        assert body["college"] == "NIT Trichy"

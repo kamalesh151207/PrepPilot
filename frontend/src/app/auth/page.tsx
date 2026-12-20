@@ -54,6 +54,9 @@ function mapFirebaseError(err: unknown, provider: "email" | "google" = "email"):
     if (code.includes("unauthorized-domain")) {
       return "This domain is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.";
     }
+    if (code.includes("operation-not-allowed")) {
+      return "Google sign-in is not enabled in Firebase Console -> Authentication -> Sign-in method.";
+    }
     return (err as Error)?.message || "Google sign-in failed. Please try again.";
   }
 
@@ -352,7 +355,9 @@ function AuthPageInner() {
                   </label>
                   <Input
                     id="auth-name"
+                    name="name"
                     type="text"
+                    autoComplete="name"
                     placeholder="Kamalesh V"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -368,7 +373,9 @@ function AuthPageInner() {
                 </label>
                 <Input
                   id="auth-email"
+                  name="email"
                   type="email"
+                  autoComplete="email"
                   placeholder="you@college.edu"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -395,7 +402,9 @@ function AuthPageInner() {
                 <div className="relative">
                   <Input
                     id="auth-password"
+                    name="password"
                     type={showPw ? "text" : "password"}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
