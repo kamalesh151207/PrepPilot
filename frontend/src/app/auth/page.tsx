@@ -6,9 +6,6 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  getRedirectResult,
-  signInWithPopup,
-  signInWithRedirect,
   updateProfile,
   type User as FirebaseUser,
 } from "firebase/auth";
@@ -20,7 +17,8 @@ import {
   EyeOff,
   Loader2,
 } from "lucide-react";
-import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
+import { getFirebaseAuth } from "@/lib/firebase";
+import { authenticateWithGoogle, resolveGoogleRedirect } from "@/lib/googleAuth";
 import { elapsedMs, logAuthDiagnostic, startAuthTimer } from "@/lib/authDiagnostics";
 import { useAuth } from "@/context/AuthContext";
 import { Logo } from "@/components/ui/Logo";
@@ -48,7 +46,7 @@ function mapFirebaseError(err: unknown, provider: "email" | "google" = "email"):
       return "Google sign-in popup was closed before completing.";
     }
     if (code.includes("popup-blocked")) {
-      return "Google sign-in was blocked. Please open PrepPilot in a regular browser tab and try again.";
+      return "Your browser blocked the Google sign-in popup. Allow popups for this site and click Continue with Google again.";
     }
     if (code.includes("account-exists-with-different-credential")) {
       return "An account already exists with this email using a different sign-in method.";
@@ -140,55 +138,15 @@ function AuthPageInner() {
     if (!auth || redirectCheckedRef.current) return;
     redirectCheckedRef.current = true;
     let active = true;
-    const redirectStart = startAuthTimer();
-    const redirectPending =
-      typeof window !== "undefined" &&
-      sessionStorage.getItem("preppilot_google_redirect_pending") === "1";
 
-    getRedirectResult(auth)
-      .then(async (result) => {
-        if (typeof auth.authStateReady === "function") {
-          await auth.authStateReady();
-        }
-        if (typeof window !== "undefined") {
-          sessionStorage.removeItem("preppilot_google_redirect_pending");
-        }
-        const resolvedUser = result?.user ?? auth.currentUser ?? null;
-        if (active && resolvedUser) {
+    resolveGoogleRedirect(auth)
+      .then(async (outcome) => {
+        if (active && outcome?.user) {
           setSubmitting(true);
-          logAuthDiagnostic({
-            stage: "firebase_google_auth_completed",
-            status: "success",
-            durationMs: elapsedMs(redirectStart),
-            meta: { flow: result?.user ? "redirect" : "restored_session" },
-          });
-          await handlePostAuth(resolvedUser);
-        } else if (active && redirectPending) {
-          logAuthDiagnostic({
-            stage: "firebase_google_auth_completed",
-            status: "error",
-            durationMs: elapsedMs(redirectStart),
-            detail: "redirect_result_null",
-            meta: { flow: "redirect" },
-          });
-          setError(
-            "Google sign-in did not complete after returning from Google. Please try Continue with Google again."
-          );
+          await handlePostAuth(outcome.user);
         }
       })
       .catch((err) => {
-        if (typeof window !== "undefined") {
-          sessionStorage.removeItem("preppilot_google_redirect_pending");
-        }
-        const firebaseCode = (err as { code?: string })?.code;
-        logAuthDiagnostic({
-          stage: "firebase_google_auth_completed",
-          status: "error",
-          firebaseCode,
-          durationMs: elapsedMs(redirectStart),
-          detail: (err as Error)?.message,
-          meta: { flow: "redirect" },
-        });
         if (active) setError(mapFirebaseError(err, "google"));
       })
       .finally(() => {
@@ -221,65 +179,16 @@ function AuthPageInner() {
       return;
     }
     setSubmitting(true);
-    const popupStart = startAuthTimer();
-    logAuthDiagnostic({
-      stage: "firebase_google_popup_initiated",
-      status: "start",
-      meta: { mode },
-    });
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      logAuthDiagnostic({
-        stage: "firebase_google_auth_completed",
-        status: "success",
-        durationMs: elapsedMs(popupStart),
-        meta: { flow: "popup" },
-      });
-      await handlePostAuth(cred?.user);
-    } catch (err) {
-      const code = (err as { code?: string })?.code || "";
-      if (
-        code.includes("popup-blocked") ||
-        code.includes("operation-not-supported-in-this-environment")
-      ) {
-        logAuthDiagnostic({
-          stage: "firebase_google_redirect_initiated",
-          status: "start",
-          firebaseCode: code,
-          meta: { reason: "popup_fallback" },
-        });
-        try {
-          if (typeof window !== "undefined") {
-            sessionStorage.setItem("preppilot_google_redirect_pending", "1");
-          }
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr) {
-          if (typeof window !== "undefined") {
-            sessionStorage.removeItem("preppilot_google_redirect_pending");
-          }
-          const redirectCode = (redirectErr as { code?: string })?.code;
-          logAuthDiagnostic({
-            stage: "firebase_google_auth_completed",
-            status: "error",
-            firebaseCode: redirectCode,
-            durationMs: elapsedMs(popupStart),
-            detail: (redirectErr as Error)?.message,
-            meta: { flow: "redirect" },
-          });
-          setError(mapFirebaseError(redirectErr, "google"));
-        }
-      } else {
-        logAuthDiagnostic({
-          stage: "firebase_google_auth_completed",
-          status: "error",
-          firebaseCode: code || undefined,
-          durationMs: elapsedMs(popupStart),
-          detail: (err as Error)?.message,
-          meta: { flow: "popup" },
-        });
-        setError(mapFirebaseError(err, "google"));
+      const outcome = await authenticateWithGoogle(auth, mode);
+      if (outcome.redirected) {
+        return;
       }
+      if (outcome.user) {
+        await handlePostAuth(outcome.user);
+      }
+    } catch (err) {
+      setError(mapFirebaseError(err, "google"));
     } finally {
       setSubmitting(false);
     }

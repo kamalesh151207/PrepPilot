@@ -80,12 +80,40 @@ describe("AuthPage Google & Credentials Flow", () => {
     });
   });
 
-  it("uses the same Google flow on Create account and falls back to redirect when popup is blocked", async () => {
+  it("uses popup flow on Create account and surfaces explicit popup-blocked guidance", async () => {
     signInWithPopupMock.mockRejectedValue({ code: "auth/popup-blocked" });
-    signInWithRedirectMock.mockResolvedValue(undefined);
 
     render(<AuthPage />);
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+    fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/blocked the google sign-in popup/i);
+    expect(signInWithRedirectMock).not.toHaveBeenCalled();
+  });
+
+  it("redirects new Google Signup users with incomplete onboarding to /onboarding", async () => {
+    signInWithPopupMock.mockResolvedValue({ user: { uid: "new-g-uid" } });
+    refreshProfileMock.mockResolvedValue({ id: "u2", onboarding_completed: false });
+
+    render(<AuthPage />);
+    fireEvent.click(screen.getByRole("button", { name: /create account/i }));
+    fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
+
+    await waitFor(() => {
+      expect(signInWithPopupMock).toHaveBeenCalledTimes(1);
+      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "new-g-uid" });
+      expect(replaceMock).toHaveBeenCalledWith("/onboarding");
+    });
+  });
+
+  it("falls back to signInWithRedirect only when popup is unsupported", async () => {
+    signInWithPopupMock.mockRejectedValue({
+      code: "auth/operation-not-supported-in-this-environment",
+    });
+    signInWithRedirectMock.mockResolvedValue(undefined);
+
+    render(<AuthPage />);
     fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
 
     await waitFor(() => {
