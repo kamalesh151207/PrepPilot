@@ -9,4 +9,4 @@
 1. Create a Web Service pointing to `backend/`.
 2. Build command: `pip install -r requirements.txt`
 3. Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-4. Set environment variables: `DATABASE_URL`, `ANTHROPIC_API_KEY`, `FIREBASE_CREDENTIALS_JSON`, `CORS_ORIGINS`, `ADMIN_EMAILS`, and optional `SENTRY_DSN`.
+4. Set environment variables: `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS_JSON`, `CORS_ORIGINS`, `ADMIN_EMAILS`, and optional `SENTRY_DSN`.

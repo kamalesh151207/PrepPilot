@@ -139,8 +139,15 @@ function AuthPageInner() {
     if (!auth) return;
     let active = true;
     const redirectStart = startAuthTimer();
+    const redirectPending =
+      typeof window !== "undefined" &&
+      sessionStorage.getItem("preppilot_google_redirect_pending") === "1";
+
     getRedirectResult(auth)
       .then(async (result) => {
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("preppilot_google_redirect_pending");
+        }
         if (active && result?.user) {
           setSubmitting(true);
           logAuthDiagnostic({
@@ -150,9 +157,23 @@ function AuthPageInner() {
             meta: { flow: "redirect" },
           });
           await handlePostAuth(result.user);
+        } else if (active && redirectPending && !auth.currentUser) {
+          logAuthDiagnostic({
+            stage: "firebase_google_auth_completed",
+            status: "error",
+            durationMs: elapsedMs(redirectStart),
+            detail: "redirect_result_null",
+            meta: { flow: "redirect" },
+          });
+          setError(
+            "Google sign-in redirect did not return a session (popups or third-party cookies may be blocked by your browser). Please allow popups for this site and try Continue with Google again."
+          );
         }
       })
       .catch((err) => {
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("preppilot_google_redirect_pending");
+        }
         const firebaseCode = (err as { code?: string })?.code;
         logAuthDiagnostic({
           stage: "firebase_google_auth_completed",
@@ -222,9 +243,15 @@ function AuthPageInner() {
           meta: { reason: "popup_fallback" },
         });
         try {
+          if (typeof window !== "undefined") {
+            sessionStorage.setItem("preppilot_google_redirect_pending", "1");
+          }
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr) {
+          if (typeof window !== "undefined") {
+            sessionStorage.removeItem("preppilot_google_redirect_pending");
+          }
           const redirectCode = (redirectErr as { code?: string })?.code;
           logAuthDiagnostic({
             stage: "firebase_google_auth_completed",
