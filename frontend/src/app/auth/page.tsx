@@ -164,23 +164,32 @@ function AuthPageInner() {
   const strength = getPasswordStrength(password);
 
   async function handleGoogleAuth() {
-    setError(null);
-    clearAuthError?.();
-    setSuccessMsg(null);
-    logAuthDiagnostic({
-      stage: "google_button_clicked",
-      status: "start",
-      meta: { mode },
-    });
-
     const auth = getFirebaseAuth();
     if (!auth) {
       setError("Firebase is not configured. Add NEXT_PUBLIC_FIREBASE_* keys in frontend/.env.local.");
       return;
     }
+
+    // Invoke signInWithPopup immediately inside the user click gesture before state updates.
+    const authPromise = authenticateWithGoogle(auth, mode);
+
+    setError(null);
+    clearAuthError?.();
+    setSuccessMsg(null);
     setSubmitting(true);
+    logAuthDiagnostic({
+      stage: "google_button_clicked",
+      status: "start",
+      meta: { mode },
+    });
+    logAuthDiagnostic({
+      stage: "firebase_google_popup_initiated",
+      status: "start",
+      meta: { mode },
+    });
+
     try {
-      const outcome = await authenticateWithGoogle(auth, mode);
+      const outcome = await authPromise;
       if (outcome.redirected) {
         return;
       }

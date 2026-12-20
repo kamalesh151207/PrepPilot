@@ -80,16 +80,19 @@ describe("AuthPage Google & Credentials Flow", () => {
     });
   });
 
-  it("uses popup flow on Create account and surfaces explicit popup-blocked guidance", async () => {
+  it("falls back to signInWithRedirect on Create account when popup is blocked", async () => {
     signInWithPopupMock.mockRejectedValue({ code: "auth/popup-blocked" });
+    signInWithRedirectMock.mockResolvedValue(undefined);
 
     render(<AuthPage />);
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
     fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/blocked the google sign-in popup/i);
-    expect(signInWithRedirectMock).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(signInWithPopupMock).toHaveBeenCalledTimes(1);
+      expect(signInWithRedirectMock).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem("preppilot_google_redirect_pending")).toBe("1");
+    });
   });
 
   it("redirects new Google Signup users with incomplete onboarding to /onboarding", async () => {

@@ -18,19 +18,14 @@ export interface GoogleAuthOutcome {
 
 /**
  * Shared Google authentication flow used by both Login and Signup.
- * Prefers signInWithPopup and only falls back to signInWithRedirect when
- * the environment does not support popups.
+ * Calls signInWithPopup immediately on user click and falls back to
+ * signInWithRedirect when the popup is blocked or unsupported.
  */
 export async function authenticateWithGoogle(
   auth: Auth,
   mode: "login" | "signup"
 ): Promise<GoogleAuthOutcome> {
   const popupStart = startAuthTimer();
-  logAuthDiagnostic({
-    stage: "firebase_google_popup_initiated",
-    status: "start",
-    meta: { mode },
-  });
 
   try {
     const cred = await signInWithPopup(auth, googleProvider);
@@ -43,12 +38,15 @@ export async function authenticateWithGoogle(
     return { user: cred?.user ?? auth.currentUser, redirected: false, flow: "popup" };
   } catch (err) {
     const code = (err as { code?: string })?.code || "";
-    if (code.includes("operation-not-supported-in-this-environment")) {
+    if (
+      code.includes("popup-blocked") ||
+      code.includes("operation-not-supported-in-this-environment")
+    ) {
       logAuthDiagnostic({
         stage: "firebase_google_redirect_initiated",
         status: "start",
         firebaseCode: code,
-        meta: { reason: "popup_unsupported", mode },
+        meta: { reason: code.includes("popup-blocked") ? "popup_blocked" : "popup_unsupported", mode },
       });
       if (typeof window !== "undefined") {
         sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, "1");
@@ -100,7 +98,7 @@ export async function resolveGoogleRedirect(auth: Auth): Promise<GoogleAuthOutco
     if (typeof auth.authStateReady === "function") {
       await auth.authStateReady();
     }
-    if (typeof window !== "undefined") {
+    if (redirectPending && typeof window !== "undefined") {
       sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
     }
 
