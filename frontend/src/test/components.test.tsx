@@ -5,14 +5,16 @@ import { Hero } from "@/components/landing/Hero";
 import { LandingSections } from "@/components/landing/LandingSections";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import SettingsPage from "@/app/dashboard/settings/page";
+import AuthPage from "@/app/auth/page";
 
 const setThemeMock = vi.fn();
+const replaceMock = vi.fn();
 vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: "light", resolvedTheme: "light", setTheme: setThemeMock }),
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: replaceMock, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/dashboard/settings",
 }));
@@ -103,5 +105,11 @@ describe("PrepPilot UI Components", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Dark" }));
     expect(setThemeMock).toHaveBeenCalledWith("dark");
+  });
+
+  it("redirects authenticated onboarded users from /auth to /dashboard", () => {
+    replaceMock.mockClear();
+    render(<AuthPage />);
+    expect(replaceMock).toHaveBeenCalledWith("/dashboard");
   });
 });

@@ -337,3 +337,16 @@ def test_profile_photo_upload_replace_and_remove(client):
         assert rem.status_code == 200
         assert rem.json()["photo_url"] is None
         assert client.get(rel_path).status_code == 404
+
+
+def test_api_v1_health_and_firebase_project_id_fallback(client, monkeypatch):
+    res = client.get("/api/v1/health")
+    assert res.status_code == 200
+    assert res.json()["status"] == "ok"
+
+    monkeypatch.delenv("FIREBASE_PROJECT_ID", raising=False)
+    monkeypatch.setenv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "fallback-project-id")
+    from app.core.config import Settings
+
+    s = Settings(_env_file=None)
+    assert s.FIREBASE_PROJECT_ID == "fallback-project-id"

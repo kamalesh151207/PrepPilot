@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   EmailAuthProvider,
   onAuthStateChanged,
@@ -43,6 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const firebaseReady = isFirebaseConfigured();
+  const inFlightRefreshRef = useRef<Promise<UserProfile | null> | null>(null);
 
   const refreshProfile = useCallback(async (throwOnError = false): Promise<UserProfile | null> => {
     const auth = getFirebaseAuth();
@@ -50,20 +51,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       return null;
     }
-    try {
-      setAuthError(null);
-      const user = await apiFetch<UserProfile>("/auth/verify", { method: "POST" });
-      setProfile(user);
-      return user;
-    } catch (err) {
-      const msg = (err as Error)?.message || "Could not verify session with backend.";
-      setAuthError(msg);
-      setProfile(null);
-      if (throwOnError) {
-        throw err;
+    if (inFlightRefreshRef.current) {
+      const result = await inFlightRefreshRef.current;
+      if (throwOnError && !result) {
+        throw new Error("Could not verify session with backend.");
       }
-      return null;
+      return result;
     }
+    const task = (async () => {
+      try {
+        setAuthError(null);
+        const user = await apiFetch<UserProfile>("/auth/verify", { method: "POST" });
+        setProfile(user);
+        return user;
+      } catch (err) {
+        const msg = (err as Error)?.message || "Could not verify session with backend.";
+        setAuthError(msg);
+        setProfile(null);
+        if (throwOnError) {
+          throw err;
+        }
+        return null;
+      } finally {
+        inFlightRefreshRef.current = null;
+      }
+    })();
+    inFlightRefreshRef.current = task;
+    return task;
   }, []);
 
   useEffect(() => {

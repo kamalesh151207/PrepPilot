@@ -68,6 +68,7 @@ app.add_middleware(
 
 
 @app.get("/health", tags=["Health"])
+@app.get(f"{settings.API_V1_PREFIX}/health", tags=["Health"])
 def health_check():
     return {"status": "ok", "service": settings.APP_NAME}
 

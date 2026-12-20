@@ -2,7 +2,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 from typing import List
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -50,8 +50,12 @@ class Settings(BaseSettings):
     # Firebase Admin SDK
     FIREBASE_CREDENTIALS_PATH: str = ""
     FIREBASE_CREDENTIALS_JSON: str = ""
-    FIREBASE_PROJECT_ID: str = ""
-    FIREBASE_STORAGE_BUCKET: str = ""
+    FIREBASE_PROJECT_ID: str = Field(
+        default_factory=lambda: os.getenv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "")
+    )
+    FIREBASE_STORAGE_BUCKET: str = Field(
+        default_factory=lambda: os.getenv("NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET", "")
+    )
 
     # Supabase Storage (optional)
     SUPABASE_URL: str = ""

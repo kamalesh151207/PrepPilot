@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   getRedirectResult,
+  signInWithPopup,
   signInWithRedirect,
   updateProfile,
 } from "firebase/auth";
@@ -88,6 +89,14 @@ function AuthPageInner() {
       : null
   );
 
+  const handlePostAuth = useCallback(async () => {
+    const user = await refreshProfile(true);
+    if (user) {
+      setSuccessMsg("Authenticated. Redirecting...");
+      router.replace(user.onboarding_completed ? "/dashboard" : "/onboarding");
+    }
+  }, [refreshProfile, router]);
+
   useEffect(() => {
     if (profile) {
       router.replace(profile.onboarding_completed ? "/dashboard" : "/onboarding");
@@ -98,13 +107,20 @@ function AuthPageInner() {
     const auth = getFirebaseAuth();
     if (!auth) return;
     let active = true;
-    getRedirectResult(auth).catch((err) => {
-      if (active) setError(mapFirebaseError(err, "google"));
-    }).finally(() => {
-      if (active) setSubmitting(false);
-    });
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (active && result?.user) {
+          await handlePostAuth();
+        }
+      })
+      .catch((err) => {
+        if (active) setError(mapFirebaseError(err, "google"));
+      })
+      .finally(() => {
+        if (active) setSubmitting(false);
+      });
     return () => { active = false; };
-  }, []);
+  }, [handlePostAuth]);
 
   useEffect(() => {
     if (authError && !error) {
@@ -113,14 +129,6 @@ function AuthPageInner() {
   }, [authError, error]);
 
   const strength = getPasswordStrength(password);
-
-  async function handlePostAuth() {
-    const user = await refreshProfile(true);
-    if (user) {
-      setSuccessMsg("Authenticated. Redirecting...");
-      router.replace(user.onboarding_completed ? "/dashboard" : "/onboarding");
-    }
-  }
 
   async function handleGoogleAuth() {
     setError(null);
@@ -132,9 +140,23 @@ function AuthPageInner() {
     }
     setSubmitting(true);
     try {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithPopup(auth, googleProvider);
+      await handlePostAuth();
     } catch (err) {
-      setError(mapFirebaseError(err, "google"));
+      const code = (err as { code?: string })?.code || "";
+      if (
+        code.includes("popup-blocked") ||
+        code.includes("operation-not-supported-in-this-environment")
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setError(mapFirebaseError(redirectErr, "google"));
+        }
+      } else {
+        setError(mapFirebaseError(err, "google"));
+      }
     } finally {
       setSubmitting(false);
     }

@@ -49,8 +49,10 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (!loading && !firebaseUser) {
       router.replace("/auth?mode=login");
+    } else if (!loading && profile?.onboarding_completed) {
+      router.replace("/dashboard");
     }
-  }, [loading, firebaseUser, router]);
+  }, [loading, firebaseUser, profile, router]);
 
   useEffect(() => {
     if (profile) {
