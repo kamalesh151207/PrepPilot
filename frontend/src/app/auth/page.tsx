@@ -75,7 +75,7 @@ function mapFirebaseError(err: unknown, provider: "email" | "google" = "email"):
 function AuthPageInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const { firebaseReady, profile, authError, refreshProfile } = useAuth();
+  const { firebaseReady, profile, loading, authError, clearAuthError, refreshProfile } = useAuth();
 
   const [mode, setMode] = useState<"login" | "signup">(
     params.get("mode") === "signup" ? "signup" : "login"
@@ -113,6 +113,7 @@ function AuthPageInner() {
     getRedirectResult(auth)
       .then(async (result) => {
         if (active && result?.user) {
+          setSubmitting(true);
           await handlePostAuth();
         }
       })
@@ -126,15 +127,16 @@ function AuthPageInner() {
   }, [handlePostAuth]);
 
   useEffect(() => {
-    if (authError && !error) {
+    if (authError) {
       setError(authError);
     }
-  }, [authError, error]);
+  }, [authError]);
 
   const strength = getPasswordStrength(password);
 
   async function handleGoogleAuth() {
     setError(null);
+    clearAuthError?.();
     setSuccessMsg(null);
     const auth = getFirebaseAuth();
     if (!auth) {
@@ -168,6 +170,7 @@ function AuthPageInner() {
   async function handleEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    clearAuthError?.();
     setSuccessMsg(null);
 
     if (!email.trim() || !password) {

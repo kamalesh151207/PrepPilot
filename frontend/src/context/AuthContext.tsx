@@ -21,6 +21,7 @@ interface AuthContextValue {
   loading: boolean;
   firebaseReady: boolean;
   authError: string | null;
+  clearAuthError: () => void;
   refreshProfile: (throwOnError?: boolean) => Promise<UserProfile | null>;
   logout: () => Promise<void>;
   deleteAccount: (currentPassword?: string) => Promise<void>;
@@ -32,6 +33,7 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   firebaseReady: false,
   authError: null,
+  clearAuthError: () => {},
   refreshProfile: async () => null,
   logout: async () => {},
   deleteAccount: async () => {},
@@ -226,6 +228,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
   }, []);
 
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -234,6 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         firebaseReady,
         authError,
+        clearAuthError,
         refreshProfile,
         logout,
         deleteAccount,

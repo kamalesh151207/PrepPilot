@@ -82,7 +82,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (loading || !firebaseUser) {
+  if (loading || !firebaseUser || !profile) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
         <Loader2 className="h-7 w-7 animate-spin text-primary" />
