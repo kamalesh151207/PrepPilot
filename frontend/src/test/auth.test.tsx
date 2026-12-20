@@ -38,8 +38,10 @@ vi.mock("firebase/auth", () => ({
 vi.mock("@/context/AuthContext", () => ({
   useAuth: () => ({
     firebaseReady: true,
+    loading: false,
     profile: mockProfile,
     authError: mockAuthError,
+    clearAuthError: vi.fn(),
     refreshProfile: refreshProfileMock,
   }),
 }));
@@ -61,7 +63,7 @@ describe("AuthPage Google & Credentials Flow", () => {
 
     await waitFor(() => {
       expect(signInWithPopupMock).toHaveBeenCalledTimes(1);
-      expect(refreshProfileMock).toHaveBeenCalledWith(true);
+      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "g-uid" });
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
     });
   });
@@ -87,7 +89,7 @@ describe("AuthPage Google & Credentials Flow", () => {
     render(<AuthPage />);
 
     await waitFor(() => {
-      expect(refreshProfileMock).toHaveBeenCalledWith(true);
+      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "g-redirect-uid" });
       expect(replaceMock).toHaveBeenCalledWith("/dashboard");
     });
   });

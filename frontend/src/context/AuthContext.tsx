@@ -11,6 +11,7 @@ import {
 } from "firebase/auth";
 import { getFirebaseAuth, googleProvider, isFirebaseConfigured } from "@/lib/firebase";
 import { ApiError, apiFetch } from "@/lib/api";
+import { elapsedMs, logAuthDiagnostic, startAuthTimer } from "@/lib/authDiagnostics";
 import type { UserProfile } from "@/types";
 
 const PENDING_CLEANUP_KEY = "preppilot_pending_cleanup_token";
@@ -22,7 +23,7 @@ interface AuthContextValue {
   firebaseReady: boolean;
   authError: string | null;
   clearAuthError: () => void;
-  refreshProfile: (throwOnError?: boolean) => Promise<UserProfile | null>;
+  refreshProfile: (throwOnError?: boolean, targetUser?: FirebaseUser | null) => Promise<UserProfile | null>;
   logout: () => Promise<void>;
   deleteAccount: (currentPassword?: string) => Promise<void>;
 }
@@ -47,40 +48,101 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const firebaseReady = isFirebaseConfigured();
   const inFlightRefreshRef = useRef<Promise<UserProfile | null> | null>(null);
 
-  const refreshProfile = useCallback(async (throwOnError = false): Promise<UserProfile | null> => {
-    const auth = getFirebaseAuth();
-    if (!auth?.currentUser) {
-      setProfile(null);
-      return null;
-    }
-    if (inFlightRefreshRef.current) {
-      const result = await inFlightRefreshRef.current;
-      if (throwOnError && !result) {
-        throw new Error("Could not verify session with backend.");
-      }
-      return result;
-    }
-    const task = (async () => {
-      try {
-        setAuthError(null);
-        const user = await apiFetch<UserProfile>("/auth/verify", { method: "POST" });
-        setProfile(user);
-        return user;
-      } catch (err) {
-        const msg = (err as Error)?.message || "Could not verify session with backend.";
-        setAuthError(msg);
+  const refreshProfile = useCallback(
+    async (
+      throwOnError = false,
+      targetUser?: FirebaseUser | null
+    ): Promise<UserProfile | null> => {
+      const auth = getFirebaseAuth();
+      const activeUser = targetUser ?? auth?.currentUser ?? null;
+      if (!activeUser) {
         setProfile(null);
-        if (throwOnError) {
-          throw err;
-        }
         return null;
-      } finally {
-        inFlightRefreshRef.current = null;
       }
-    })();
-    inFlightRefreshRef.current = task;
-    return task;
-  }, []);
+      if (inFlightRefreshRef.current) {
+        const result = await inFlightRefreshRef.current;
+        if (throwOnError && !result) {
+          throw new Error("Could not verify session with backend.");
+        }
+        return result;
+      }
+
+      const task = (async () => {
+        const verifyStart = startAuthTimer();
+        try {
+          setAuthError(null);
+          logAuthDiagnostic({
+            stage: "firebase_user_received",
+            status: "success",
+            meta: {
+              hasUid: Boolean(activeUser.uid),
+              provider: activeUser.providerData?.[0]?.providerId || "password",
+              hasDisplayName: Boolean(activeUser.displayName),
+              hasPhotoUrl: Boolean(activeUser.photoURL),
+            },
+          });
+
+          const tokenStart = startAuthTimer();
+          const token = await activeUser.getIdToken();
+          logAuthDiagnostic({
+            stage: "firebase_id_token_obtained",
+            status: token ? "success" : "error",
+            durationMs: elapsedMs(tokenStart),
+            meta: { tokenPresent: Boolean(token) },
+          });
+
+          logAuthDiagnostic({ stage: "backend_auth_verify_initiated", status: "start" });
+          logAuthDiagnostic({ stage: "supabase_profile_sync_initiated", status: "start" });
+
+          const user = await apiFetch<UserProfile>("/auth/verify", {
+            method: "POST",
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+
+          logAuthDiagnostic({
+            stage: "backend_auth_verify_completed",
+            status: "success",
+            httpStatus: 200,
+            durationMs: elapsedMs(verifyStart),
+          });
+          logAuthDiagnostic({
+            stage: "supabase_profile_sync_completed",
+            status: "success",
+            meta: {
+              onboardingCompleted: Boolean(user.onboarding_completed),
+              hasPhotoUrl: Boolean(user.photo_url),
+            },
+          });
+
+          setFirebaseUser(activeUser);
+          setProfile(user);
+          logAuthDiagnostic({ stage: "frontend_auth_state_updated", status: "success" });
+          return user;
+        } catch (err) {
+          const msg = (err as Error)?.message || "Could not verify session with backend.";
+          const httpStatus = err instanceof ApiError ? err.status : undefined;
+          logAuthDiagnostic({
+            stage: "backend_auth_verify_completed",
+            status: "error",
+            httpStatus,
+            durationMs: elapsedMs(verifyStart),
+            detail: msg,
+          });
+          setAuthError(msg);
+          setProfile(null);
+          if (throwOnError) {
+            throw err;
+          }
+          return null;
+        } finally {
+          inFlightRefreshRef.current = null;
+        }
+      })();
+      inFlightRefreshRef.current = task;
+      return task;
+    },
+    []
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -110,7 +172,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (fbUser) {
-        await refreshProfile();
+        setLoading(true);
+        await refreshProfile(false, fbUser);
       } else {
         setProfile(null);
         setAuthError(null);

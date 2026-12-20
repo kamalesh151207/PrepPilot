@@ -378,11 +378,20 @@ def test_google_login_reuses_existing_user_profile_without_duplicates(client):
         assert onboard.json()["onboarding_completed"] is True
 
         # Subsequent Google sign-in with the same Firebase UID reuses the existing profile
-        second = client.post("/api/v1/auth/verify", headers=headers)
+        # and safely fills missing photo_url without overwriting user-edited fields
+        google_claims = {
+            **claims,
+            "name": "Different Google Name",
+            "picture": "https://lh3.googleusercontent.com/a/test-avatar",
+        }
+        with patch("app.api.deps.verify_firebase_token", return_value=google_claims):
+            second = client.post("/api/v1/auth/verify", headers=headers)
         assert second.status_code == 200
         body = second.json()
         assert body["id"] == user_id
         assert body["firebase_uid"] == "shared-uid"
         assert body["onboarding_completed"] is True
+        assert body["name"] == "Aarav Sharma"
+        assert body["photo_url"] == "https://lh3.googleusercontent.com/a/test-avatar"
         assert body["target_role"] == "Backend Developer"
         assert body["college"] == "NIT Trichy"

@@ -40,6 +40,7 @@ def get_current_user(
         )
 
     uid_hash = hashlib.sha256(firebase_uid.encode("utf-8")).hexdigest()[:12]
+    logger.info("auth_verify_stage=token_verified uid_hash=%s", uid_hash)
 
     is_deleted = (
         db.query(DeletedAccount)
@@ -53,6 +54,7 @@ def get_current_user(
             detail="This account has been deleted.",
         )
 
+    logger.info("supabase_profile_sync_start uid_hash=%s", uid_hash)
     user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
     if user is None:
         logger.info("auth_check uid_hash=%s is_deleted=false user_exists=false action=create", uid_hash)
@@ -81,7 +83,27 @@ def get_current_user(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Account with this email already exists under another sign-in provider.",
                 )
+    else:
+        # Safely sync missing display name or Google photo without overwriting user-edited values
+        updated = False
+        claim_name = claims.get("name")
+        claim_picture = claims.get("picture")
+        default_prefix = user.email.split("@")[0] if user.email else ""
+        if claim_name and (not user.name or user.name == default_prefix):
+            user.name = claim_name
+            updated = True
+        if claim_picture and not user.photo_url:
+            user.photo_url = claim_picture
+            updated = True
+        if updated:
+            db.commit()
+            db.refresh(user)
 
+    logger.info(
+        "supabase_profile_sync_complete uid_hash=%s onboarding_completed=%s",
+        uid_hash,
+        bool(user.onboarding_completed),
+    )
     return user
 
 

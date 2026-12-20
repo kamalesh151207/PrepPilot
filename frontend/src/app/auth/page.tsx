@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   createUserWithEmailAndPassword,
@@ -10,6 +10,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   updateProfile,
+  type User as FirebaseUser,
 } from "firebase/auth";
 import {
   AlertCircle,
@@ -20,6 +21,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
+import { elapsedMs, logAuthDiagnostic, startAuthTimer } from "@/lib/authDiagnostics";
 import { useAuth } from "@/context/AuthContext";
 import { Logo } from "@/components/ui/Logo";
 import { Button } from "@/components/ui/Button";
@@ -91,33 +93,75 @@ function AuthPageInner() {
       ? "Your account and associated data have been permanently deleted."
       : null
   );
+  const hasRedirectedRef = useRef(false);
 
-  const handlePostAuth = useCallback(async () => {
-    const user = await refreshProfile(true);
-    if (user) {
+  const redirectToDestination = useCallback(
+    (user: { onboarding_completed: boolean }) => {
+      if (hasRedirectedRef.current) return;
+      hasRedirectedRef.current = true;
+      const destination = user.onboarding_completed ? "/dashboard" : "/onboarding";
+      logAuthDiagnostic({
+        stage: "onboarding_status_determined",
+        status: "success",
+        meta: { onboardingCompleted: Boolean(user.onboarding_completed) },
+      });
+      logAuthDiagnostic({
+        stage: "final_redirect_executed",
+        status: "success",
+        meta: { destination },
+      });
       setSuccessMsg("Authenticated. Redirecting...");
-      router.replace(user.onboarding_completed ? "/dashboard" : "/onboarding");
-    }
-  }, [refreshProfile, router]);
+      router.replace(destination);
+    },
+    [router]
+  );
+
+  const handlePostAuth = useCallback(
+    async (targetUser?: FirebaseUser | null) => {
+      const user = await refreshProfile(true, targetUser);
+      if (user) {
+        redirectToDestination(user);
+      }
+    },
+    [refreshProfile, redirectToDestination]
+  );
 
   useEffect(() => {
     if (profile) {
-      router.replace(profile.onboarding_completed ? "/dashboard" : "/onboarding");
+      redirectToDestination(profile);
+    } else if (!loading) {
+      hasRedirectedRef.current = false;
     }
-  }, [profile, router]);
+  }, [profile, loading, redirectToDestination]);
 
   useEffect(() => {
     const auth = getFirebaseAuth();
     if (!auth) return;
     let active = true;
+    const redirectStart = startAuthTimer();
     getRedirectResult(auth)
       .then(async (result) => {
         if (active && result?.user) {
           setSubmitting(true);
-          await handlePostAuth();
+          logAuthDiagnostic({
+            stage: "firebase_google_auth_completed",
+            status: "success",
+            durationMs: elapsedMs(redirectStart),
+            meta: { flow: "redirect" },
+          });
+          await handlePostAuth(result.user);
         }
       })
       .catch((err) => {
+        const firebaseCode = (err as { code?: string })?.code;
+        logAuthDiagnostic({
+          stage: "firebase_google_auth_completed",
+          status: "error",
+          firebaseCode,
+          durationMs: elapsedMs(redirectStart),
+          detail: (err as Error)?.message,
+          meta: { flow: "redirect" },
+        });
         if (active) setError(mapFirebaseError(err, "google"));
       })
       .finally(() => {
@@ -138,28 +182,69 @@ function AuthPageInner() {
     setError(null);
     clearAuthError?.();
     setSuccessMsg(null);
+    logAuthDiagnostic({
+      stage: "google_button_clicked",
+      status: "start",
+      meta: { mode },
+    });
+
     const auth = getFirebaseAuth();
     if (!auth) {
       setError("Firebase is not configured. Add NEXT_PUBLIC_FIREBASE_* keys in frontend/.env.local.");
       return;
     }
     setSubmitting(true);
+    const popupStart = startAuthTimer();
+    logAuthDiagnostic({
+      stage: "firebase_google_popup_initiated",
+      status: "start",
+      meta: { mode },
+    });
     try {
-      await signInWithPopup(auth, googleProvider);
-      await handlePostAuth();
+      const cred = await signInWithPopup(auth, googleProvider);
+      logAuthDiagnostic({
+        stage: "firebase_google_auth_completed",
+        status: "success",
+        durationMs: elapsedMs(popupStart),
+        meta: { flow: "popup" },
+      });
+      await handlePostAuth(cred?.user);
     } catch (err) {
       const code = (err as { code?: string })?.code || "";
       if (
         code.includes("popup-blocked") ||
         code.includes("operation-not-supported-in-this-environment")
       ) {
+        logAuthDiagnostic({
+          stage: "firebase_google_redirect_initiated",
+          status: "start",
+          firebaseCode: code,
+          meta: { reason: "popup_fallback" },
+        });
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr) {
+          const redirectCode = (redirectErr as { code?: string })?.code;
+          logAuthDiagnostic({
+            stage: "firebase_google_auth_completed",
+            status: "error",
+            firebaseCode: redirectCode,
+            durationMs: elapsedMs(popupStart),
+            detail: (redirectErr as Error)?.message,
+            meta: { flow: "redirect" },
+          });
           setError(mapFirebaseError(redirectErr, "google"));
         }
       } else {
+        logAuthDiagnostic({
+          stage: "firebase_google_auth_completed",
+          status: "error",
+          firebaseCode: code || undefined,
+          durationMs: elapsedMs(popupStart),
+          detail: (err as Error)?.message,
+          meta: { flow: "popup" },
+        });
         setError(mapFirebaseError(err, "google"));
       }
     } finally {
@@ -193,10 +278,11 @@ function AuthPageInner() {
       if (mode === "signup") {
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await updateProfile(cred.user, { displayName: name.trim() });
+        await handlePostAuth(cred.user);
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        await handlePostAuth(cred.user);
       }
-      await handlePostAuth();
     } catch (err) {
       setError(mapFirebaseError(err, "email"));
     } finally {
