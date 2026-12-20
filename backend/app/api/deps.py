@@ -54,10 +54,11 @@ def get_current_user(
             detail="This account has been deleted.",
         )
 
-    logger.info("supabase_profile_sync_start uid_hash=%s", uid_hash)
+    logger.info("supabase_profile_lookup status=start uid_hash=%s", uid_hash)
     user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
     if user is None:
-        logger.info("auth_check uid_hash=%s is_deleted=false user_exists=false action=create", uid_hash)
+        logger.info("supabase_profile_lookup status=missing uid_hash=%s", uid_hash)
+        logger.info("supabase_profile_create status=start uid_hash=%s", uid_hash)
         settings = get_settings()
         email = (claims.get("email") or f"{firebase_uid}@users.preppilot.local").lower()
         name = claims.get("name") or email.split("@")[0]
@@ -75,15 +76,18 @@ def get_current_user(
         try:
             db.commit()
             db.refresh(user)
+            logger.info("supabase_profile_create status=success uid_hash=%s", uid_hash)
         except IntegrityError:
             db.rollback()
             user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
             if user is None:
+                logger.warning("supabase_profile_create status=conflict uid_hash=%s", uid_hash)
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Account with this email already exists under another sign-in provider.",
                 )
     else:
+        logger.info("supabase_profile_lookup status=found uid_hash=%s", uid_hash)
         # Safely sync missing display name or Google photo without overwriting user-edited values
         updated = False
         claim_name = claims.get("name")

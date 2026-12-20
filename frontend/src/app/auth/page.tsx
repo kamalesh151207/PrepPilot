@@ -257,6 +257,11 @@ function AuthPageInner() {
     setError(null);
     clearAuthError?.();
     setSuccessMsg(null);
+    logAuthDiagnostic({
+      stage: "email_button_clicked",
+      status: "start",
+      meta: { mode },
+    });
 
     if (!email.trim() || !password) {
       setError("Please enter your email and password.");
@@ -274,16 +279,43 @@ function AuthPageInner() {
     }
 
     setSubmitting(true);
+    const emailStart = startAuthTimer();
+    logAuthDiagnostic({
+      stage: "firebase_email_auth_initiated",
+      status: "start",
+      meta: { mode },
+    });
     try {
       if (mode === "signup") {
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await updateProfile(cred.user, { displayName: name.trim() });
+        logAuthDiagnostic({
+          stage: "firebase_email_auth_completed",
+          status: "success",
+          durationMs: elapsedMs(emailStart),
+          meta: { mode },
+        });
         await handlePostAuth(cred.user);
       } else {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        logAuthDiagnostic({
+          stage: "firebase_email_auth_completed",
+          status: "success",
+          durationMs: elapsedMs(emailStart),
+          meta: { mode },
+        });
         await handlePostAuth(cred.user);
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      logAuthDiagnostic({
+        stage: "firebase_email_auth_completed",
+        status: "error",
+        firebaseCode: code,
+        durationMs: elapsedMs(emailStart),
+        detail: (err as Error)?.message,
+        meta: { mode },
+      });
       setError(mapFirebaseError(err, "email"));
     } finally {
       setSubmitting(false);

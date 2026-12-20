@@ -1,5 +1,11 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, type Auth } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  type Auth,
+} from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim(),
@@ -31,6 +37,7 @@ export function getFirebaseAuth(): Auth | null {
   }
   if (!auth) {
     auth = getAuth(app);
+    setPersistence(auth, browserLocalPersistence).catch(() => {});
   }
   return auth;
 }

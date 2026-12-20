@@ -1,8 +1,11 @@
 export type AuthStage =
   | "google_button_clicked"
+  | "email_button_clicked"
   | "firebase_google_popup_initiated"
   | "firebase_google_redirect_initiated"
+  | "firebase_email_auth_initiated"
   | "firebase_google_auth_completed"
+  | "firebase_email_auth_completed"
   | "firebase_user_received"
   | "firebase_id_token_obtained"
   | "backend_auth_verify_initiated"
