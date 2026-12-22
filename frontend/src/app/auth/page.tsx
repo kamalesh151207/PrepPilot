@@ -92,7 +92,6 @@ function AuthPageInner() {
       : null
   );
   const hasRedirectedRef = useRef(false);
-  const redirectCheckedRef = useRef(false);
 
   const redirectToDestination = useCallback(
     (user: { onboarding_completed: boolean }) => {
@@ -135,8 +134,7 @@ function AuthPageInner() {
 
   useEffect(() => {
     const auth = getFirebaseAuth();
-    if (!auth || redirectCheckedRef.current) return;
-    redirectCheckedRef.current = true;
+    if (!auth) return;
     let active = true;
 
     resolveGoogleRedirect(auth)

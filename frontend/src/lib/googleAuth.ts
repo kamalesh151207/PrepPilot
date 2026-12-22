@@ -10,6 +10,9 @@ import { elapsedMs, logAuthDiagnostic, startAuthTimer } from "@/lib/authDiagnost
 
 export const GOOGLE_REDIRECT_PENDING_KEY = "preppilot_google_redirect_pending";
 
+let inFlightRedirectPromise: Promise<GoogleAuthOutcome | null> | null = null;
+let inFlightRedirectAuth: Auth | null = null;
+
 export interface GoogleAuthOutcome {
   user: FirebaseUser | null;
   redirected: boolean;
@@ -84,65 +87,79 @@ export async function authenticateWithGoogle(
 }
 
 /**
- * Processes Firebase redirect results once on mount, awaiting authStateReady()
- * so an already-restored Firebase session is never discarded by a null result.
+ * Processes Firebase redirect results once per page load (StrictMode-safe),
+ * awaiting authStateReady() so an already-restored Firebase session is never
+ * discarded by a null result.
  */
-export async function resolveGoogleRedirect(auth: Auth): Promise<GoogleAuthOutcome | null> {
-  const redirectStart = startAuthTimer();
-  const redirectPending =
-    typeof window !== "undefined" &&
-    sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === "1";
-
-  try {
-    const result = await getRedirectResult(auth);
-    if (typeof auth.authStateReady === "function") {
-      await auth.authStateReady();
-    }
-    if (redirectPending && typeof window !== "undefined") {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-    }
-
-    const resolvedUser = result?.user ?? auth.currentUser ?? null;
-    if (resolvedUser) {
-      const flow = result?.user ? "redirect" : "restored_session";
-      logAuthDiagnostic({
-        stage: "firebase_google_auth_completed",
-        status: "success",
-        durationMs: elapsedMs(redirectStart),
-        meta: { flow },
-      });
-      return { user: resolvedUser, redirected: false, flow };
-    }
-
-    if (redirectPending) {
-      logAuthDiagnostic({
-        stage: "firebase_google_auth_completed",
-        status: "error",
-        durationMs: elapsedMs(redirectStart),
-        detail: "redirect_result_null",
-        meta: { flow: "redirect" },
-      });
-      throw new Error(
-        "Google sign-in did not complete after returning from Google. Please try Continue with Google again."
-      );
-    }
-
-    return null;
-  } catch (err) {
-    if (typeof window !== "undefined") {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-    }
-    const firebaseCode = (err as { code?: string })?.code;
-    if (firebaseCode) {
-      logAuthDiagnostic({
-        stage: "firebase_google_auth_completed",
-        status: "error",
-        firebaseCode,
-        durationMs: elapsedMs(redirectStart),
-        detail: (err as Error)?.message,
-        meta: { flow: "redirect" },
-      });
-    }
-    throw err;
+export function resolveGoogleRedirect(auth: Auth): Promise<GoogleAuthOutcome | null> {
+  if (inFlightRedirectPromise && inFlightRedirectAuth === auth) {
+    return inFlightRedirectPromise;
   }
+
+  inFlightRedirectAuth = auth;
+  const task = (async (): Promise<GoogleAuthOutcome | null> => {
+    const redirectStart = startAuthTimer();
+    const redirectPending =
+      typeof window !== "undefined" &&
+      sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === "1";
+
+    try {
+      const result = await getRedirectResult(auth);
+      if (typeof auth.authStateReady === "function") {
+        await auth.authStateReady();
+      }
+      if (redirectPending && typeof window !== "undefined") {
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      }
+
+      const resolvedUser = result?.user ?? auth.currentUser ?? null;
+      if (resolvedUser) {
+        const flow = result?.user ? "redirect" : "restored_session";
+        logAuthDiagnostic({
+          stage: "firebase_google_auth_completed",
+          status: "success",
+          durationMs: elapsedMs(redirectStart),
+          meta: { flow },
+        });
+        return { user: resolvedUser, redirected: false, flow };
+      }
+
+      if (redirectPending) {
+        logAuthDiagnostic({
+          stage: "firebase_google_auth_completed",
+          status: "error",
+          durationMs: elapsedMs(redirectStart),
+          detail: "redirect_result_null",
+          meta: { flow: "redirect" },
+        });
+        throw new Error(
+          "Google sign-in did not complete after returning from Google. Please try Continue with Google again."
+        );
+      }
+
+      return null;
+    } catch (err) {
+      if (redirectPending && typeof window !== "undefined") {
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      }
+      const firebaseCode = (err as { code?: string })?.code;
+      if (firebaseCode) {
+        logAuthDiagnostic({
+          stage: "firebase_google_auth_completed",
+          status: "error",
+          firebaseCode,
+          durationMs: elapsedMs(redirectStart),
+          detail: (err as Error)?.message,
+          meta: { flow: "redirect" },
+        });
+      }
+      throw err;
+    } finally {
+      inFlightRedirectPromise = null;
+      inFlightRedirectAuth = null;
+    }
+  })();
+
+  inFlightRedirectPromise = task;
+  return task;
 }

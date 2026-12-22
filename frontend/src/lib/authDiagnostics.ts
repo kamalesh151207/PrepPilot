@@ -26,6 +26,9 @@ export interface AuthDiagnosticPayload {
   meta?: Record<string, string | number | boolean>;
 }
 
+const TRACE_STORAGE_KEY = "preppilot_auth_trace";
+const MAX_TRACE_ENTRIES = 30;
+
 export function startAuthTimer(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
@@ -35,11 +38,39 @@ export function elapsedMs(start: number): number {
   return Math.round(now - start);
 }
 
+export function getAuthDiagnosticTrace(): Array<AuthDiagnosticPayload & { timestamp: string }> {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = sessionStorage.getItem(TRACE_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearAuthDiagnosticTrace(): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(TRACE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function logAuthDiagnostic(payload: AuthDiagnosticPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
     ...payload,
   };
+  if (typeof window !== "undefined") {
+    try {
+      const existing = getAuthDiagnosticTrace();
+      const next = [...existing, entry].slice(-MAX_TRACE_ENTRIES);
+      sessionStorage.setItem(TRACE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
   if (payload.status === "error") {
     console.error("[PrepPilot Auth]", entry);
   } else {
