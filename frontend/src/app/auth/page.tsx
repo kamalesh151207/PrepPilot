@@ -18,7 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { authenticateWithGoogle, resolveGoogleRedirect } from "@/lib/googleAuth";
+import { authenticateWithGoogle } from "@/lib/googleAuth";
 import { elapsedMs, logAuthDiagnostic, startAuthTimer } from "@/lib/authDiagnostics";
 import { useAuth } from "@/context/AuthContext";
 import { Logo } from "@/components/ui/Logo";
@@ -56,6 +56,9 @@ function mapFirebaseError(err: unknown, provider: "email" | "google" = "email"):
     }
     if (code.includes("operation-not-allowed")) {
       return "Google sign-in is not enabled in Firebase Console -> Authentication -> Sign-in method.";
+    }
+    if (code.includes("operation-not-supported-in-this-environment")) {
+      return "Google sign-in popup is not supported in this browser environment. Please open PrepPilot in a standard Chrome/Safari/Edge tab.";
     }
     return (err as Error)?.message || "Google sign-in failed. Please try again.";
   }
@@ -133,25 +136,10 @@ function AuthPageInner() {
   }, [profile, loading, redirectToDestination]);
 
   useEffect(() => {
-    const auth = getFirebaseAuth();
-    if (!auth) return;
-    let active = true;
-
-    resolveGoogleRedirect(auth)
-      .then(async (outcome) => {
-        if (active && outcome?.user) {
-          setSubmitting(true);
-          await handlePostAuth(outcome.user);
-        }
-      })
-      .catch((err) => {
-        if (active) setError(mapFirebaseError(err, "google"));
-      })
-      .finally(() => {
-        if (active) setSubmitting(false);
-      });
-    return () => { active = false; };
-  }, [handlePostAuth]);
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("preppilot_google_redirect_pending");
+    }
+  }, []);
 
   useEffect(() => {
     if (authError) {
@@ -188,9 +176,6 @@ function AuthPageInner() {
 
     try {
       const outcome = await authPromise;
-      if (outcome.redirected) {
-        return;
-      }
       if (outcome.user) {
         await handlePostAuth(outcome.user);
       }

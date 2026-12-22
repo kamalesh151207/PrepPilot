@@ -5,8 +5,6 @@ import AuthPage from "@/app/auth/page";
 const replaceMock = vi.fn();
 const refreshProfileMock = vi.fn();
 const signInWithPopupMock = vi.fn();
-const signInWithRedirectMock = vi.fn();
-const getRedirectResultMock = vi.fn();
 
 let mockProfile: { onboarding_completed: boolean } | null = null;
 let mockAuthError: string | null = null;
@@ -23,11 +21,9 @@ vi.mock("next/navigation", () => ({
 const mockAuthObj: {
   app: string;
   currentUser: { uid: string } | null;
-  authStateReady: () => Promise<void>;
 } = {
   app: "mock-auth",
   currentUser: null,
-  authStateReady: () => Promise.resolve(),
 };
 
 vi.mock("@/lib/firebase", () => ({
@@ -39,9 +35,7 @@ vi.mock("firebase/auth", () => ({
   createUserWithEmailAndPassword: vi.fn(),
   sendPasswordResetEmail: vi.fn(),
   signInWithEmailAndPassword: vi.fn(),
-  getRedirectResult: (...args: unknown[]) => getRedirectResultMock(...args),
   signInWithPopup: (...args: unknown[]) => signInWithPopupMock(...args),
-  signInWithRedirect: (...args: unknown[]) => signInWithRedirectMock(...args),
   updateProfile: vi.fn(),
 }));
 
@@ -63,7 +57,6 @@ describe("AuthPage Google & Credentials Flow", () => {
     mockAuthError = null;
     mockAuthObj.currentUser = null;
     sessionStorage.clear();
-    getRedirectResultMock.mockResolvedValue(null);
   });
 
   it("uses popup flow on Login Continue with Google and redirects onboarded users to /dashboard", async () => {
@@ -80,7 +73,7 @@ describe("AuthPage Google & Credentials Flow", () => {
     });
   });
 
-  it("shows explicit popup-blocked guidance on Create account without triggering broken redirect", async () => {
+  it("shows explicit popup-blocked guidance on Create account without triggering a redirect", async () => {
     signInWithPopupMock.mockRejectedValue({ code: "auth/popup-blocked" });
 
     render(<AuthPage />);
@@ -89,7 +82,6 @@ describe("AuthPage Google & Credentials Flow", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/blocked the google sign-in popup/i);
-    expect(signInWithRedirectMock).not.toHaveBeenCalled();
   });
 
   it("redirects new Google Signup users with incomplete onboarding to /onboarding", async () => {
@@ -107,40 +99,23 @@ describe("AuthPage Google & Credentials Flow", () => {
     });
   });
 
-  it("falls back to signInWithRedirect only when popup is unsupported", async () => {
+  it("shows actionable error when popup is unsupported in the current environment", async () => {
     signInWithPopupMock.mockRejectedValue({
       code: "auth/operation-not-supported-in-this-environment",
     });
-    signInWithRedirectMock.mockResolvedValue(undefined);
 
     render(<AuthPage />);
     fireEvent.click(screen.getByRole("button", { name: /continue with google/i }));
 
-    await waitFor(() => {
-      expect(signInWithPopupMock).toHaveBeenCalledTimes(1);
-      expect(signInWithRedirectMock).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("completes profile sync and navigates to /dashboard when getRedirectResult returns a user", async () => {
-    getRedirectResultMock.mockResolvedValue({ user: { uid: "g-redirect-uid" } });
-    refreshProfileMock.mockResolvedValue({ id: "u1", onboarding_completed: true });
-
-    render(<AuthPage />);
-
-    await waitFor(() => {
-      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "g-redirect-uid" });
-      expect(replaceMock).toHaveBeenCalledWith("/dashboard");
-    });
-  });
-
-  it("displays an error alert when getRedirectResult rejects", async () => {
-    getRedirectResultMock.mockRejectedValue({ code: "auth/unauthorized-domain" });
-
-    render(<AuthPage />);
-
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/not authorized/i);
+    expect(alert).toHaveTextContent(/not supported in this browser environment/i);
+  });
+
+  it("clears stale preppilot_google_redirect_pending marker on mount", () => {
+    sessionStorage.setItem("preppilot_google_redirect_pending", "1");
+    render(<AuthPage />);
+    expect(sessionStorage.getItem("preppilot_google_redirect_pending")).toBeNull();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("sets standard browser autocomplete attributes on email and password inputs", () => {
@@ -152,32 +127,5 @@ describe("AuthPage Google & Credentials Flow", () => {
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
     expect(screen.getByLabelText("Full Name")).toHaveAttribute("autocomplete", "name");
     expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "new-password");
-  });
-
-  it("does not report redirect_result_null when auth.currentUser is already restored", async () => {
-    sessionStorage.setItem("preppilot_google_redirect_pending", "1");
-    mockAuthObj.currentUser = { uid: "restored-uid" };
-    getRedirectResultMock.mockResolvedValue(null);
-    refreshProfileMock.mockResolvedValue({ id: "u1", onboarding_completed: true });
-
-    render(<AuthPage />);
-
-    await waitFor(() => {
-      expect(refreshProfileMock).toHaveBeenCalledWith(true, { uid: "restored-uid" });
-      expect(replaceMock).toHaveBeenCalledWith("/dashboard");
-    });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("shows an error when redirect returns null with no authenticated user", async () => {
-    sessionStorage.setItem("preppilot_google_redirect_pending", "1");
-    mockAuthObj.currentUser = null;
-    getRedirectResultMock.mockResolvedValue(null);
-
-    render(<AuthPage />);
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/did not complete after returning from google/i);
-    expect(sessionStorage.getItem("preppilot_google_redirect_pending")).toBeNull();
   });
 });
