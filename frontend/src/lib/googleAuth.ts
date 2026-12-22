@@ -41,15 +41,12 @@ export async function authenticateWithGoogle(
     return { user: cred?.user ?? auth.currentUser, redirected: false, flow: "popup" };
   } catch (err) {
     const code = (err as { code?: string })?.code || "";
-    if (
-      code.includes("popup-blocked") ||
-      code.includes("operation-not-supported-in-this-environment")
-    ) {
+    if (code.includes("operation-not-supported-in-this-environment")) {
       logAuthDiagnostic({
         stage: "firebase_google_redirect_initiated",
         status: "start",
         firebaseCode: code,
-        meta: { reason: code.includes("popup-blocked") ? "popup_blocked" : "popup_unsupported", mode },
+        meta: { reason: "popup_unsupported", mode },
       });
       if (typeof window !== "undefined") {
         sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, "1");
